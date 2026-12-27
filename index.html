@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ma chambre en 3D - Menu & Rotation 360°</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+
+        /* Panneau latéral (Menu) */
+        #sidebar {
+            position: absolute; top: 12px; left: 12px;
+            width: 260px; max-height: calc(100vh - 24px);
+            overflow-y: auto;
+            background: rgba(255, 255, 255, 0.94);
+            padding: 14px; border-radius: 10px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+            font-size: 13px; color: #222;
+        }
+        #sidebar h2 { margin: 0 0 8px 0; font-size: 16px; border-bottom: 1px solid #ddd; padding-bottom: 6px; }
+        #sidebar h3 { margin: 12px 0 6px 0; font-size: 13px; color: #444; }
+        .hint { font-size: 11px; color: #666; margin-bottom: 10px; line-height: 1.4; }
+
+        .btn {
+            display: block; width: 100%; margin: 4px 0; padding: 7px 10px;
+            border: 1px solid #ccc; border-radius: 6px;
+            background: #f8f9fa; color: #222; cursor: pointer;
+            font-size: 12px; font-weight: bold; text-align: left;
+            transition: background 0.15s;
+        }
+        .btn:hover { background: #e2e6ea; }
+        .btn:disabled { background: #e9ecef; color: #999; cursor: not-allowed; }
+        .btn-danger { background: #fdecea; border-color: #f5c2c7; color: #842029; text-align: center; }
+        .btn-danger:hover { background: #f8d7da; }
+        .btn-primary { background: #e7f1ff; border-color: #b6d4fe; color: #084298; text-align: center; }
+        .btn-primary:hover { background: #cfe2ff; }
+
+        #catalog .item-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+        .color-dot { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.3); }
+
+        #selected-panel {
+            margin-top: 12px; padding: 10px;
+            background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px;
+            display: none;
+        }
+        #selected-panel input[type="range"] { width: 100%; margin: 6px 0; cursor: pointer; }
+        .angle-btns { display: flex; gap: 4px; margin-bottom: 8px; }
+        .angle-btns button {
+            flex: 1; padding: 4px; font-size: 11px; cursor: pointer;
+            border: 1px solid #ccc; border-radius: 4px; background: #fff;
+        }
+        .angle-btns button:hover { background: #e2e8f0; }
+
+        .top-actions { display: flex; gap: 6px; margin-top: 10px; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+    <div id="sidebar">
+        <h2>Aménagement 3D</h2>
+        <div class="hint">
+            • <b>Clic + glisser (vide)</b> : Tourner la caméra<br>
+            • <b>Clic sur un meuble</b> : Sélectionner / Déplacer<br>
+            • <b>Touches R / E</b> : Tourner le meuble sélectionné
+        </div>
+
+        <h3>1. Ajouter un meuble</h3>
+        <div id="catalog"></div>
+
+        <div class="top-actions">
+            <button class="btn btn-primary" onclick="loadInitialLayout()">Plan d'origine</button>
+            <button class="btn btn-danger" onclick="clearRoom()">Vider tout</button>
+        </div>
+
+        <div id="selected-panel">
+            <h3 style="margin-top:0;">Sélection : <span id="sel-name"></span></h3>
+            <label>Rotation : <b><span id="sel-angle">0</span>°</b></label>
+            <input type="range" id="angle-slider" min="0" max="360" value="0">
+            <div class="angle-btns">
+                <button onclick="setSelectedAngle(0)">0°</button>
+                <button onclick="setSelectedAngle(90)">90°</button>
+                <button onclick="setSelectedAngle(180)">180°</button>
+                <button onclick="setSelectedAngle(270)">270°</button>
+            </div>
+            <button class="btn btn-danger" onclick="removeSelected()">Retirer ce meuble</button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. CONFIGURATION DE LA PIÈCE (en mètres)
+        // ==========================================
+        const ROOM_WIDTH = 3.04;
+        const ROOM_DEPTH = 3.64;
+        const WALL_HEIGHT = 2.50;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xeaecef);
+
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 5.5, 4.2);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.target.set(0, 0, 0);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+        dirLight.position.set(4, 8, 5);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // ==========================================
+        // 2. SOL, MURS ET ÉLÉMENTS FIXES
+        // ==========================================
+        const floorGeo = new THREE.PlaneGeometry(ROOM_WIDTH, ROOM_DEPTH);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0xdccbb5, side: THREE.DoubleSide });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        const grid = new THREE.GridHelper(Math.max(ROOM_WIDTH, ROOM_DEPTH), 10, 0x888888, 0xcccccc);
+        grid.position.y = 0.005;
+        scene.add(grid);
+
+        function addWall(w, h, d, x, y, z, opacity = 0.75) {
+            const geo = new THREE.BoxGeometry(w, h, d);
+            const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: opacity });
+            const wall = new THREE.Mesh(geo, mat);
+            wall.position.set(x, y, z);
+            wall.receiveShadow = true;
+            scene.add(wall);
+        }
+
+        const wallThickness = 0.08;
+        addWall(ROOM_WIDTH + wallThickness * 2, WALL_HEIGHT, wallThickness, 0, WALL_HEIGHT / 2, -ROOM_DEPTH / 2 - wallThickness / 2);
+        addWall(wallThickness, WALL_HEIGHT, ROOM_DEPTH, -ROOM_WIDTH / 2 - wallThickness / 2, WALL_HEIGHT / 2, 0);
+        addWall(wallThickness, WALL_HEIGHT, ROOM_DEPTH, ROOM_WIDTH / 2 + wallThickness / 2, WALL_HEIGHT / 2, 0, 0.35);
+        addWall(ROOM_WIDTH + wallThickness * 2, WALL_HEIGHT * 0.4, wallThickness, 0, (WALL_HEIGHT * 0.4) / 2, ROOM_DEPTH / 2 + wallThickness / 2);
+
+        function addWindow(thickness, height, length, xLeft, yBottom, zTop) {
+            const geo = new THREE.BoxGeometry(thickness, height, length);
+            const mat = new THREE.MeshStandardMaterial({
+                color: 0x87cefa, transparent: true, opacity: 0.45, roughness: 0.1
+            });
+            const win = new THREE.Mesh(geo, mat);
+            win.position.set(-ROOM_WIDTH / 2 + xLeft + thickness / 2, yBottom + height / 2, -ROOM_DEPTH / 2 + zTop + length / 2);
+            scene.add(win);
+            const edges = new THREE.EdgesGeometry(geo);
+            const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x333333 }));
+            line.position.copy(win.position);
+            scene.add(line);
+        }
+
+        const draggableMeshes = [];
+        const allColliders = [];
+        const placedFurniture = {}; // id -> group
+
+        function createLabel(text) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 256;
+            canvas.height = 64;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(0, 0, 256, 64);
+            ctx.font = 'bold 26px Arial';
+            ctx.fillStyle = 'white';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 128, 32);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            const spriteMat = new THREE.SpriteMaterial({ map: texture });
+            const sprite = new THREE.Sprite(spriteMat);
+            sprite.scale.set(0.85, 0.21, 1);
+            return sprite;
+        }
+
+        function createFurnitureGroup(id, name, width, height, depth, color, isDraggable) {
+            const group = new THREE.Group();
+
+            const geo = new THREE.BoxGeometry(width, height, depth);
+            const mat = new THREE.MeshStandardMaterial({ color: color });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.y = height / 2;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            group.add(mesh);
+
+            const edges = new THREE.EdgesGeometry(geo);
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x222222 });
+            const line = new THREE.LineSegments(edges, lineMat);
+            line.position.y = height / 2;
+            group.add(line);
+
+            const label = createLabel(`${name} (H:${height}m)`);
+            label.position.set(0, height + 0.25, 0);
+            group.add(label);
+
+            group.userData = { id, name, width, height, depth, lineMat, mesh, isDraggable };
+            mesh.userData.parentGroup = group;
+
+            return group;
+        }
+
+        function addStaticItem(name, width, height, depth, xLeft, zTop, color) {
+            const group = createFurnitureGroup('static_' + name, name, width, height, depth, color, false);
+            group.position.set(
+                -ROOM_WIDTH / 2 + xLeft + width / 2,
+                0,
+                -ROOM_DEPTH / 2 + zTop + depth / 2
+            );
+            scene.add(group);
+            allColliders.push(group);
+        }
+
+        // --- ÉLÉMENTS FIXES (ne bougent pas) ---
+        addStaticItem("Porte", 0.84, 2.04, 0.08, 0.00, ROOM_DEPTH - 0.08, 0x2e8b57);
+        // Bibliothèque verrouillée
+        addStaticItem("Bibliothèque", 1.00, 1.80, 0.92, 2.04, ROOM_DEPTH - 0.92, 0x800000);
+
+        // Chauffage & Vitres (Mur de droite)
+        const radLength = 1.40;
+        const radZTop = 0.60 + (2.72 - 0.60 - radLength) / 2;
+        addStaticItem("Chauffage", 0.10, 0.52, radLength, ROOM_WIDTH - 0.10, radZTop, 0xe0e0e0);
+
+        const winLength = 1.64;
+        const winHeight = 1.54;
+        const winBottom = 0.85;
+        const winZTop = 0.60 + (2.72 - 0.60 - winLength) / 2;
+        addWindow(0.06, winHeight, winLength, ROOM_WIDTH - 0.03, winBottom, winZTop);
+
+        // ==========================================
+        // 3. CATALOGUE DES MEUBLES MOBILES
+        // ==========================================
+        const catalogData = [
+            { id: 'bureau',     name: 'Bureau',     w: 1.26, h: 0.75, d: 0.65, color: 0x8b5a2b, xLeft: 0.00, zTop: 0.00 },
+            { id: 'meuble',     name: 'Meuble',     w: 0.35, h: 0.80, d: 0.45, color: 0xa0a0a0, xLeft: 1.35, zTop: 0.00 },
+            { id: 'armoire',    name: 'Armoire',    w: 1.17, h: 2.00, d: 0.60, color: 0x5c4033, xLeft: 1.87, zTop: 0.00 },
+            { id: 'lit',        name: 'Lit',        w: 2.10, h: 0.50, d: 0.90, color: 0x4682b4, xLeft: 0.00, zTop: 1.35 },
+            { id: 'accessoire', name: 'Accessoire', w: 0.54, h: 0.60, d: 0.45, color: 0xd2b48c, xLeft: 0.90, zTop: ROOM_DEPTH - 0.45 },
+            { id: 'meuble2',    name: 'Meuble 2',   w: 0.32, h: 0.60, d: 0.45, color: 0x778899, xLeft: 1.50, zTop: ROOM_DEPTH - 0.45 }
+        ];
+
+        const catalogContainer = document.getElementById('catalog');
+        function renderCatalogUI() {
+            catalogContainer.innerHTML = '';
+            catalogData.forEach(item => {
+                const row = document.createElement('div');
+                row.className = 'item-row';
+
+                const dot = document.createElement('div');
+                dot.className = 'color-dot';
+                dot.style.backgroundColor = '#' + item.color.toString(16).padStart(6, '0');
+
+                const btn = document.createElement('button');
+                btn.className = 'btn';
+                const isPlaced = Boolean(placedFurniture[item.id]);
+                btn.textContent = isPlaced ? `✓ ${item.name} (placé)` : `+ ${item.name} (${item.w}×${item.d}m)`;
+                btn.disabled = isPlaced;
+                btn.onclick = () => spawnFurniture(item);
+
+                row.appendChild(dot);
+                row.appendChild(btn);
+                catalogContainer.appendChild(row);
+            });
+        }
+
+        // Dimensions réelles projetées sur les axes X/Z selon la rotation (pour anti-collision)
+        function getRotatedExtents(group, angleRad = group.rotation.y) {
+            const { width, depth } = group.userData;
+            const cos = Math.abs(Math.cos(angleRad));
+            const sin = Math.abs(Math.sin(angleRad));
+            return {
+                halfW: (width * cos + depth * sin) / 2,
+                halfD: (width * sin + depth * cos) / 2
+            };
+        }
+
+        function clampToRoom(x, z, group, angleRad = group.rotation.y) {
+            const { halfW, halfD } = getRotatedExtents(group, angleRad);
+            return {
+                x: Math.max(-ROOM_WIDTH / 2 + halfW, Math.min(ROOM_WIDTH / 2 - halfW, x)),
+                z: Math.max(-ROOM_DEPTH / 2 + halfD, Math.min(ROOM_DEPTH / 2 - halfD, z))
+            };
+        }
+
+        function hasCollision(movingGroup, testX, testZ, testAngle = movingGroup.rotation.y) {
+            const ext1 = getRotatedExtents(movingGroup, testAngle);
+            const margin = 0.002;
+            for (const other of allColliders) {
+                if (other === movingGroup) continue;
+                const ext2 = getRotatedExtents(other, other.rotation.y);
+                const overlapX = Math.abs(testX - other.position.x) < (ext1.halfW + ext2.halfW) - margin;
+                const overlapZ = Math.abs(testZ - other.position.z) < (ext1.halfD + ext2.halfD) - margin;
+                if (overlapX && overlapZ) return true;
+            }
+            return false;
+        }
+
+        function findFreePosition(group) {
+            // Essaie d'abord le centre de la pièce, puis cherche autour
+            if (!hasCollision(group, 0, 0, 0)) return { x: 0, z: 0 };
+            for (let z = -ROOM_DEPTH / 2 + 0.3; z < ROOM_DEPTH / 2 - 0.3; z += 0.25) {
+                for (let x = -ROOM_WIDTH / 2 + 0.3; x < ROOM_WIDTH / 2 - 0.3; x += 0.25) {
+                    const pos = clampToRoom(x, z, group, 0);
+                    if (!hasCollision(group, pos.x, pos.z, 0)) return pos;
+                }
+            }
+            return { x: 0, z: 0 };
+        }
+
+        function spawnFurniture(item, customPos = null) {
+            if (placedFurniture[item.id]) return;
+            const group = createFurnitureGroup(item.id, item.name, item.w, item.h, item.d, item.color, true);
+            const pos = customPos ? customPos : findFreePosition(group);
+            group.position.set(pos.x, 0, pos.z);
+
+            scene.add(group);
+            allColliders.push(group);
+            draggableMeshes.push(group.userData.mesh);
+            placedFurniture[item.id] = group;
+
+            selectFurniture(group);
+            renderCatalogUI();
+        }
+
+        function removeSelected() {
+            if (!selectedGroup) return;
+            const id = selectedGroup.userData.id;
+            scene.remove(selectedGroup);
+            const colIdx = allColliders.indexOf(selectedGroup);
+            if (colIdx > -1) allColliders.splice(colIdx, 1);
+            const meshIdx = draggableMeshes.indexOf(selectedGroup.userData.mesh);
+            if (meshIdx > -1) draggableMeshes.splice(meshIdx, 1);
+            delete placedFurniture[id];
+
+            selectFurniture(null);
+            renderCatalogUI();
+        }
+
+        function clearRoom() {
+            Object.values(placedFurniture).forEach(group => {
+                scene.remove(group);
+                const colIdx = allColliders.indexOf(group);
+                if (colIdx > -1) allColliders.splice(colIdx, 1);
+                const meshIdx = draggableMeshes.indexOf(group.userData.mesh);
+                if (meshIdx > -1) draggableMeshes.splice(meshIdx, 1);
+            });
+            for (const key in placedFurniture) delete placedFurniture[key];
+            selectFurniture(null);
+            renderCatalogUI();
+        }
+
+        function loadInitialLayout() {
+            clearRoom();
+            catalogData.forEach(item => {
+                const posX = -ROOM_WIDTH / 2 + item.xLeft + item.w / 2;
+                const posZ = -ROOM_DEPTH / 2 + item.zTop + item.d / 2;
+                spawnFurniture(item, { x: posX, z: posZ });
+            });
+            selectFurniture(null);
+        }
+
+        // ==========================================
+        // 4. SÉLECTION, ROTATION 360° & DÉPLACEMENT
+        // ==========================================
+        let selectedGroup = null;
+        let draggingGroup = null;
+        const selectedPanel = document.getElementById('selected-panel');
+        const selName = document.getElementById('sel-name');
+        const selAngle = document.getElementById('sel-angle');
+        const angleSlider = document.getElementById('angle-slider');
+
+        function selectFurniture(group) {
+            if (selectedGroup && selectedGroup !== group) {
+                selectedGroup.userData.lineMat.color.setHex(0x222222);
+            }
+            selectedGroup = group;
+            if (selectedGroup) {
+                selectedGroup.userData.lineMat.color.setHex(0x0066ff); // Contour bleu = sélectionné
+                const deg = Math.round(((THREE.MathUtils.radToDeg(selectedGroup.rotation.y) % 360) + 360) % 360);
+                selName.textContent = selectedGroup.userData.name;
+                selAngle.textContent = deg;
+                angleSlider.value = deg;
+                selectedPanel.style.display = 'block';
+            } else {
+                selectedPanel.style.display = 'none';
+            }
+        }
+
+        function setSelectedAngle(deg) {
+            if (!selectedGroup) return;
+            const normalized = ((deg % 360) + 360) % 360;
+            const rad = THREE.MathUtils.degToRad(normalized);
+            const clamped = clampToRoom(selectedGroup.position.x, selectedGroup.position.z, selectedGroup, rad);
+
+            if (!hasCollision(selectedGroup, clamped.x, clamped.z, rad)) {
+                selectedGroup.rotation.y = rad;
+                selectedGroup.position.x = clamped.x;
+                selectedGroup.position.z = clamped.z;
+                selectedGroup.userData.lineMat.color.setHex(0x0066ff);
+                selAngle.textContent = Math.round(normalized);
+                angleSlider.value = Math.round(normalized);
+            } else {
+                selectedGroup.userData.lineMat.color.setHex(0xff0000); // Rouge si bloqué lors de la rotation
+            }
+        }
+
+        angleSlider.addEventListener('input', (e) => {
+            setSelectedAngle(parseFloat(e.target.value));
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (!selectedGroup) return;
+            const currentDeg = THREE.MathUtils.radToDeg(selectedGroup.rotation.y);
+            if (e.key === 'r' || e.key === 'R') setSelectedAngle(currentDeg + 15);
+            if (e.key === 'e' || e.key === 'E') setSelectedAngle(currentDeg - 15);
+        });
+
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const intersection = new THREE.Vector3();
+        let offset = new THREE.Vector3();
+
+        function getPointerPos(event) {
+            const clientX = event.touches ? event.touches[0].clientX : event.clientX;
+            const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+            mouse.x = (clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+        }
+
+        renderer.domElement.addEventListener('pointerdown', (event) => {
+            getPointerPos(event);
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(draggableMeshes);
+            if (intersects.length > 0) {
+                controls.enabled = false;
+                draggingGroup = intersects[0].object.userData.parentGroup;
+                selectFurniture(draggingGroup);
+                raycaster.ray.intersectPlane(dragPlane, intersection);
+                offset.copy(intersection).sub(draggingGroup.position);
+            } else {
+                selectFurniture(null);
+            }
+        });
+
+        window.addEventListener('pointermove', (event) => {
+            if (!draggingGroup) return;
+            getPointerPos(event);
+            raycaster.setFromCamera(mouse, camera);
+            if (raycaster.ray.intersectPlane(dragPlane, intersection)) {
+                const target = clampToRoom(
+                    intersection.x - offset.x,
+                    intersection.z - offset.z,
+                    draggingGroup
+                );
+                let blocked = false;
+                if (!hasCollision(draggingGroup, target.x, draggingGroup.position.z)) {
+                    draggingGroup.position.x = target.x;
+                } else blocked = true;
+
+                if (!hasCollision(draggingGroup, draggingGroup.position.x, target.z)) {
+                    draggingGroup.position.z = target.z;
+                } else blocked = true;
+
+                draggingGroup.userData.lineMat.color.setHex(blocked ? 0xff0000 : 0x0066ff);
+            }
+        });
+
+        window.addEventListener('pointerup', () => {
+            if (draggingGroup) {
+                draggingGroup.userData.lineMat.color.setHex(0x0066ff);
+                draggingGroup = null;
+            }
+            controls.enabled = true;
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Lancement avec la chambre vide (prête à remplir meuble par meuble)
+        renderCatalogUI();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
