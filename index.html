@@ -2,28 +2,54 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ma chambre en 3D - Menu & Rotation 360°</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ma chambre en 3D - Mobile & PC</title>
     <style>
-        body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; user-select: none; }
+        body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; user-select: none; touch-action: none; }
         canvas { display: block; width: 100vw; height: 100vh; }
 
-        /* Panneau latéral (Menu) */
+        /* Bouton pour ouvrir/fermer le menu */
+        #menu-toggle {
+            position: absolute; top: 12px; left: 12px; z-index: 20;
+            padding: 10px 14px; border: none; border-radius: 8px;
+            background: rgba(255, 255, 255, 0.95);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            font-size: 14px; font-weight: bold; color: #222;
+            cursor: pointer;
+        }
+
+        /* Panneau latéral (Desktop par défaut) */
         #sidebar {
-            position: absolute; top: 12px; left: 12px;
-            width: 260px; max-height: calc(100vh - 24px);
+            position: absolute; top: 58px; left: 12px; z-index: 15;
+            width: 260px; max-height: calc(100vh - 70px);
             overflow-y: auto;
-            background: rgba(255, 255, 255, 0.94);
+            background: rgba(255, 255, 255, 0.95);
             padding: 14px; border-radius: 10px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.18);
             font-size: 13px; color: #222;
+            transition: transform 0.25s ease, opacity 0.25s ease;
         }
+        #sidebar.closed {
+            display: none;
+        }
+
+        /* Adaptation spéciale Téléphone (écran < 640px) */
+        @media (max-width: 640px) {
+            #sidebar {
+                top: auto; bottom: 0; left: 0; right: 0;
+                width: auto; max-height: 55vh;
+                border-radius: 16px 16px 0 0;
+                padding: 16px;
+                box-shadow: 0 -4px 16px rgba(0,0,0,0.2);
+            }
+        }
+
         #sidebar h2 { margin: 0 0 8px 0; font-size: 16px; border-bottom: 1px solid #ddd; padding-bottom: 6px; }
         #sidebar h3 { margin: 12px 0 6px 0; font-size: 13px; color: #444; }
         .hint { font-size: 11px; color: #666; margin-bottom: 10px; line-height: 1.4; }
 
         .btn {
-            display: block; width: 100%; margin: 4px 0; padding: 7px 10px;
+            display: block; width: 100%; margin: 4px 0; padding: 8px 10px;
             border: 1px solid #ccc; border-radius: 6px;
             background: #f8f9fa; color: #222; cursor: pointer;
             font-size: 12px; font-weight: bold; text-align: left;
@@ -47,7 +73,7 @@
         #selected-panel input[type="range"] { width: 100%; margin: 6px 0; cursor: pointer; }
         .angle-btns { display: flex; gap: 4px; margin-bottom: 8px; }
         .angle-btns button {
-            flex: 1; padding: 4px; font-size: 11px; cursor: pointer;
+            flex: 1; padding: 6px; font-size: 12px; cursor: pointer;
             border: 1px solid #ccc; border-radius: 4px; background: #fff;
         }
         .angle-btns button:hover { background: #e2e8f0; }
@@ -58,12 +84,14 @@
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 </head>
 <body>
+    <button id="menu-toggle" onclick="toggleMenu()">☰ Menu</button>
+
     <div id="sidebar">
         <h2>Aménagement 3D</h2>
         <div class="hint">
-            • <b>Clic + glisser (vide)</b> : Tourner la caméra<br>
-            • <b>Clic sur un meuble</b> : Sélectionner / Déplacer<br>
-            • <b>Touches R / E</b> : Tourner le meuble sélectionné
+            • <b>Glisser (vide)</b> : Tourner la caméra<br>
+            • <b>Toucher / Cliquer un meuble</b> : Sélectionner / Déplacer<br>
+            • <b>Touches R / E (PC)</b> : Tourner le meuble sélectionné
         </div>
 
         <h3>1. Ajouter un meuble</h3>
@@ -90,6 +118,30 @@
 
     <script>
         // ==========================================
+        // 0. GESTION DU MENU MOBILE / PC
+        // ==========================================
+        const sidebar = document.getElementById('sidebar');
+        const menuToggle = document.getElementById('menu-toggle');
+
+        function toggleMenu(forceState = null) {
+            const shouldOpen = forceState !== null ? forceState : sidebar.classList.contains('closed');
+            if (shouldOpen) {
+                sidebar.classList.remove('closed');
+                menuToggle.textContent = '✕ Fermer';
+            } else {
+                sidebar.classList.add('closed');
+                menuToggle.textContent = '☰ Menu';
+            }
+        }
+
+        // Fermer le menu par défaut sur téléphone pour voir toute la chambre
+        if (window.innerWidth <= 640) {
+            toggleMenu(false);
+        } else {
+            toggleMenu(true);
+        }
+
+        // ==========================================
         // 1. CONFIGURATION DE LA PIÈCE (en mètres)
         // ==========================================
         const ROOM_WIDTH = 3.04;
@@ -100,23 +152,33 @@
         scene.background = new THREE.Color(0xeaecef);
 
         const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
-        camera.position.set(0, 5.5, 4.2);
+        // Caméra un peu plus éloignée en mode portrait (téléphone)
+        if (window.innerWidth < window.innerHeight) {
+            camera.position.set(0, 7.2, 5.8);
+        } else {
+            camera.position.set(0, 5.5, 4.2);
+        }
 
-        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        // Netteté Retina / Haute densité pour smartphones
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         document.body.appendChild(renderer.domElement);
 
         const controls = new THREE.OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.target.set(0, 0, 0);
 
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
         scene.add(ambientLight);
 
-        const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.65);
         dirLight.position.set(4, 8, 5);
         dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
         scene.add(dirLight);
 
         // ==========================================
@@ -164,22 +226,24 @@
 
         const draggableMeshes = [];
         const allColliders = [];
-        const placedFurniture = {}; // id -> group
+        const placedFurniture = {};
 
         function createLabel(text) {
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
-            canvas.width = 256;
-            canvas.height = 64;
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-            ctx.fillRect(0, 0, 256, 64);
-            ctx.font = 'bold 26px Arial';
+            // Résolution doublée pour un texte net sur smartphone
+            canvas.width = 512;
+            canvas.height = 128;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+            ctx.fillRect(0, 0, 512, 128);
+            ctx.font = 'bold 50px Arial';
             ctx.fillStyle = 'white';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(text, 128, 32);
+            ctx.fillText(text, 256, 64);
 
             const texture = new THREE.CanvasTexture(canvas);
+            texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
             const spriteMat = new THREE.SpriteMaterial({ map: texture });
             const sprite = new THREE.Sprite(spriteMat);
             sprite.scale.set(0.85, 0.21, 1);
@@ -226,10 +290,8 @@
 
         // --- ÉLÉMENTS FIXES (ne bougent pas) ---
         addStaticItem("Porte", 0.84, 2.04, 0.08, 0.00, ROOM_DEPTH - 0.08, 0x2e8b57);
-        // Bibliothèque verrouillée
         addStaticItem("Bibliothèque", 1.00, 1.80, 0.92, 2.04, ROOM_DEPTH - 0.92, 0x800000);
 
-        // Chauffage & Vitres (Mur de droite)
         const radLength = 1.40;
         const radZTop = 0.60 + (2.72 - 0.60 - radLength) / 2;
         addStaticItem("Chauffage", 0.10, 0.52, radLength, ROOM_WIDTH - 0.10, radZTop, 0xe0e0e0);
@@ -276,7 +338,6 @@
             });
         }
 
-        // Dimensions réelles projetées sur les axes X/Z selon la rotation (pour anti-collision)
         function getRotatedExtents(group, angleRad = group.rotation.y) {
             const { width, depth } = group.userData;
             const cos = Math.abs(Math.cos(angleRad));
@@ -309,7 +370,6 @@
         }
 
         function findFreePosition(group) {
-            // Essaie d'abord le centre de la pièce, puis cherche autour
             if (!hasCollision(group, 0, 0, 0)) return { x: 0, z: 0 };
             for (let z = -ROOM_DEPTH / 2 + 0.3; z < ROOM_DEPTH / 2 - 0.3; z += 0.25) {
                 for (let x = -ROOM_WIDTH / 2 + 0.3; x < ROOM_WIDTH / 2 - 0.3; x += 0.25) {
@@ -370,6 +430,7 @@
                 spawnFurniture(item, { x: posX, z: posZ });
             });
             selectFurniture(null);
+            if (window.innerWidth <= 640) toggleMenu(false);
         }
 
         // ==========================================
@@ -388,7 +449,7 @@
             }
             selectedGroup = group;
             if (selectedGroup) {
-                selectedGroup.userData.lineMat.color.setHex(0x0066ff); // Contour bleu = sélectionné
+                selectedGroup.userData.lineMat.color.setHex(0x0066ff);
                 const deg = Math.round(((THREE.MathUtils.radToDeg(selectedGroup.rotation.y) % 360) + 360) % 360);
                 selName.textContent = selectedGroup.userData.name;
                 selAngle.textContent = deg;
@@ -413,7 +474,7 @@
                 selAngle.textContent = Math.round(normalized);
                 angleSlider.value = Math.round(normalized);
             } else {
-                selectedGroup.userData.lineMat.color.setHex(0xff0000); // Rouge si bloqué lors de la rotation
+                selectedGroup.userData.lineMat.color.setHex(0xff0000);
             }
         }
 
@@ -490,10 +551,10 @@
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
             renderer.setSize(window.innerWidth, window.innerHeight);
         });
 
-        // Lancement avec la chambre vide (prête à remplir meuble par meuble)
         renderCatalogUI();
 
         function animate() {
